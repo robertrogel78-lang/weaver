@@ -11,7 +11,7 @@ function initDatabase() {
       // Users table
       db.run(`CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
-        role TEXT NOT NULL CHECK(role IN ('Customer', 'Weaver', 'NGO')),
+        role TEXT NOT NULL CHECK(role IN ('Customer', 'Weaver', 'NGO', 'Admin')),
         name TEXT NOT NULL,
         email TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
@@ -35,7 +35,13 @@ function initDatabase() {
         photos TEXT, -- JSON array of photo URLs
         stock INTEGER DEFAULT 0,
         badge TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+        validated_by TEXT,
+        validated_at DATETIME,
+        creator_id TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (validated_by) REFERENCES users (id) ON DELETE SET NULL,
+        FOREIGN KEY (creator_id) REFERENCES users (id) ON DELETE CASCADE
       )`);
 
       // Cart items table
@@ -57,8 +63,12 @@ function initDatabase() {
         content TEXT,
         media TEXT, -- JSON array of media URLs
         author_id TEXT NOT NULL,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+        validated_by TEXT,
+        validated_at DATETIME,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE CASCADE
+        FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE CASCADE,
+        FOREIGN KEY (validated_by) REFERENCES users (id) ON DELETE SET NULL
       )`);
 
       // Campaigns table
@@ -70,8 +80,12 @@ function initDatabase() {
         raised_amount REAL DEFAULT 0,
         photos TEXT, -- JSON array of photo URLs
         creator_id TEXT NOT NULL,
+        status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+        validated_by TEXT,
+        validated_at DATETIME,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (creator_id) REFERENCES users (id) ON DELETE CASCADE
+        FOREIGN KEY (creator_id) REFERENCES users (id) ON DELETE CASCADE,
+        FOREIGN KEY (validated_by) REFERENCES users (id) ON DELETE SET NULL
       )`);
 
       // Donations table
@@ -116,35 +130,41 @@ function seedInitialData(callback) {
       return;
     }
 
-    // Seed products - UPDATED WITH LOCAL IMAGES (10 products)
+    // Seed products - CORDILLERA WEAVING CULTURE (10 products)
     const products = [
-      { id: 'p1', name: 'Classic Tee - Black', description: 'Soft cotton, relaxed fit', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product1.jpg']), stock: 12, badge: 'NEW' },
-      { id: 'p2', name: 'Classic Tee - White', description: 'Soft cotton, relaxed fit', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product2.jpg']), stock: 18, badge: 'NEW' },
-      { id: 'p3', name: 'Relaxed Hoodie', description: 'Fleece lined comfort', price: 39, photos: JSON.stringify(['http://localhost:3000/images/products/product3.jpg']), stock: 9, badge: 'HOT' },
-      { id: 'p4', name: 'Everyday Denim', description: 'Straight fit, mid wash', price: 49, photos: JSON.stringify(['http://localhost:3000/images/products/product4.jpg']), stock: 10 },
-      { id: 'p5', name: 'Cotton Tote', description: 'Minimal print', price: 14, photos: JSON.stringify(['http://localhost:3000/images/products/product5.jpg']), stock: 30, badge: 'TREND' },
-      { id: 'p6', name: 'Handloom Scarf', description: 'Naturally dyed', price: 29, photos: JSON.stringify(['http://localhost:3000/images/products/product6.jpg']), stock: 7 },
-      { id: 'p7', name: 'Ribbed Tank', description: 'Layering essential', price: 12, photos: JSON.stringify(['http://localhost:3000/images/products/product7.jpg']), stock: 25 },
-      { id: 'p8', name: 'Crew Socks (3 Pack)', description: 'Cushioned sole', price: 9, photos: JSON.stringify(['http://localhost:3000/images/products/product8.jpg']), stock: 40 },
-      { id: 'p9', name: 'Athletic Shorts', description: 'Quick dry fabric', price: 24, photos: JSON.stringify(['http://localhost:3000/images/products/product9.jpg']), stock: 16 },
-      { id: 'p10', name: 'Baseball Cap', description: 'Adjustable strap', price: 16, photos: JSON.stringify(['http://localhost:3000/images/products/product10.jpg']), stock: 22 }
+      { id: 'p1', name: 'Ifugao Woven Fabric (Red with stripes)', description: 'Handwoven Ifugao textile with bold red and black stripes. Perfect for clothing, crafts, and cultural wear.', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product1.jpg']), stock: 12, badge: 'NEW' },
+      { id: 'p2', name: 'Ikat Weave (Black with colorful designs)', description: 'Traditional Ikat handwoven fabric featuring intricate geometric patterns. A vibrant piece for garments or home décor.', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product2.jpg']), stock: 18, badge: 'NEW' },
+      { id: 'p3', name: 'Cordillera Woven Cloth (Shoulder wear)', description: 'Authentic Cordillera woven fabric, lightweight and versatile. Can be worn as a sash, scarf, or accent cloth.', price: 39, photos: JSON.stringify(['http://localhost:3000/images/products/product3.jpg']), stock: 9, badge: 'HOT' },
+      { id: 'p4', name: 'Handwoven Textile (Woman weaving)', description: 'Authentic handwoven fabric made on a traditional backstrap loom. A cultural masterpiece for collectors and designers.', price: 49, photos: JSON.stringify(['http://localhost:3000/images/products/product4.jpg']), stock: 10 },
+      { id: 'p5', name: 'Ifugao Woven Scarf (Red with fringes)', description: 'Elegant handwoven scarf from Ifugao. Perfect as an accessory or souvenir with rich cultural heritage.', price: 14, photos: JSON.stringify(['http://localhost:3000/images/products/product5.jpg']), stock: 30, badge: 'TREND' },
+      { id: 'p6', name: 'Philippine Handwoven Fabrics (Mixed colors)', description: 'A collection of authentic Philippine weaves: Inabel, Ikat, Hablon, and more. Ideal for fashion and home projects.', price: 29, photos: JSON.stringify(['http://localhost:3000/images/products/product6.jpg']), stock: 7 },
+      { id: 'p7', name: 'Modern Fashion Denim Outfit', description: 'Trendy denim jacket and bralette set. Casual, chic, and easy to style for everyday wear.', price: 12, photos: JSON.stringify(['http://localhost:3000/images/products/product7.jpg']), stock: 25 },
+      { id: 'p8', name: 'Inabel Blouse (Brown with diamond designs)', description: 'Stylish blouse made from Inabel fabric, blending tradition with modern fashion. Comfortable and unique.', price: 9, photos: JSON.stringify(['http://localhost:3000/images/products/product8.jpg']), stock: 40 },
+      { id: 'p9', name: 'Cordillera Woven Earrings', description: 'Handmade earrings crafted from Cordillera fabric and beads. Adds a cultural touch to any outfit.', price: 24, photos: JSON.stringify(['http://localhost:3000/images/products/product9.jpg']), stock: 16 },
+      { id: 'p10', name: 'Cordillera Woven Face Mask', description: 'Reusable face mask made with handwoven Cordillera fabric. Stylish, eco-friendly, and breathable', price: 16, photos: JSON.stringify(['http://localhost:3000/images/products/product10.jpg']), stock: 22 }
     ];
 
-    const stmt = db.prepare("INSERT INTO products (id, name, description, price, photos, stock, badge) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const stmt = db.prepare("INSERT INTO products (id, name, description, price, photos, stock, badge, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     products.forEach(product => {
-      stmt.run(product.id, product.name, product.description, product.price, product.photos, product.stock, product.badge);
+      stmt.run(product.id, product.name, product.description, product.price, product.photos, product.stock, product.badge, 'approved');
     });
     stmt.finalize();
 
-    // Seed initial stories - UPDATED WITH LOCAL IMAGES (3 stories)
-    db.run("INSERT INTO stories (id, title, content, media, author_id) VALUES (?, ?, ?, ?, ?)", 
-      ['s1', 'Weaving Heritage', 'Discover the ancient art of traditional weaving passed down through generations', JSON.stringify(['http://localhost:3000/images/stories/image1.jpg']), 'system']);
+    // Seed initial stories - CORDILLERA WEAVING CULTURE (3 stories)
+    db.run("INSERT INTO stories (id, title, content, media, author_id, status) VALUES (?, ?, ?, ?, ?, ?)", 
+      ['s1', 'Masks that Reveal History – Cordillera Weaves in the Time of Pandemic',
+      "When the COVID-19 pandemic struck, Cordilleran weavers faced sudden loss of markets. ...",
+      JSON.stringify(['http://localhost:3000/images/stories/image1.jpg']), 'system', 'approved']);
     
-    db.run("INSERT INTO stories (id, title, content, media, author_id) VALUES (?, ?, ?, ?, ?)", 
-      ['s2', 'Community Weavers', 'Meet the talented artisans who keep our cultural traditions alive', JSON.stringify(['http://localhost:3000/images/stories/image2.jpg']), 'system']);
+    db.run("INSERT INTO stories (id, title, content, media, author_id, status) VALUES (?, ?, ?, ?, ?, ?)", 
+      ['s2', 'The Threads of Culture – DOT Cordillera Bazaar Exhibit',
+      "In every thread of a Cordilleran weave lies a story. ...",
+      JSON.stringify(['http://localhost:3000/images/stories/image2.jpg']), 'system', 'approved']);
     
-    db.run("INSERT INTO stories (id, title, content, media, author_id) VALUES (?, ?, ?, ?, ?)", 
-      ['s3', 'Sustainable Craft', 'How traditional weaving practices contribute to environmental sustainability', JSON.stringify(['http://localhost:3000/images/stories/image3.jpg']), 'system']);
+    db.run("INSERT INTO stories (id, title, content, media, author_id, status) VALUES (?, ?, ?, ?, ?, ?)", 
+      ['s3', 'Handwoven Tales – The Warp and Weft of Cordillera Textiles',
+      "At the Museo Kordilyera in Baguio City, the exhibit ...",
+      JSON.stringify(['http://localhost:3000/images/stories/image3.jpg']), 'system', 'approved']);
 
     // Seed campaigns
     seedCampaigns();
@@ -153,12 +173,12 @@ function seedInitialData(callback) {
 }
 
 function seedCampaigns() {
-  // Seed initial campaigns - UPDATED WITH LOCAL IMAGES (2 campaigns)
-  db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id) VALUES (?, ?, ?, ?, ?, ?, ?)", 
-    ['c1', 'Loom Upgrade Fund', 'Help fund new looms for traditional weavers to expand their craft', 500, 120, JSON.stringify(['http://localhost:3000/images/campaigns/image1.jpg']), 'system']);
+  // Seed initial campaigns - CORDILLERA WEAVING CULTURE (2 campaigns)
+  db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 
+    ['c1', 'DOT opens bazaar, exhibit of Cordillera weave', 'A Department of Tourism initiative showcasing Cordilleran handwoven textiles.', 500, 120, JSON.stringify(['http://localhost:3000/images/campaigns/image1.jpg']), 'system', 'approved']);
   
-  db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id) VALUES (?, ?, ?, ?, ?, ?, ?)", 
-    ['c2', 'Weaver Training Program', 'Support training programs for young artisans to learn traditional weaving techniques', 800, 250, JSON.stringify(['http://localhost:3000/images/campaigns/image3.jpg']), 'system']);
+  db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 
+    ['c2', 'Masks Reveal History of Cordillera Fabrics', 'A cultural innovation during the COVID-19 pandemic.', 800, 250, JSON.stringify(['http://localhost:3000/images/campaigns/image3.jpg']), 'system', 'approved']);
 }
 
 // Database helper functions
@@ -223,6 +243,21 @@ const dbHelpers = {
   // Product operations
   getAllProducts: () => {
     return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM products WHERE status = 'approved' ORDER BY created_at DESC", (err, rows) => {
+        if (err) reject(err);
+        else {
+          const products = rows.map(row => ({
+            ...row,
+            photos: JSON.parse(row.photos || '[]')
+          }));
+          resolve(products);
+        }
+      });
+    });
+  },
+
+  getAllProductsForAdmin: () => {
+    return new Promise((resolve, reject) => {
       db.all("SELECT * FROM products ORDER BY created_at DESC", (err, rows) => {
         if (err) reject(err);
         else {
@@ -238,8 +273,8 @@ const dbHelpers = {
 
   createProduct: (product) => {
     return new Promise((resolve, reject) => {
-      db.run("INSERT INTO products (id, name, description, price, photos, stock) VALUES (?, ?, ?, ?, ?, ?)",
-        [product.id, product.name, product.description, product.price, JSON.stringify(product.photos || []), product.stock || 10], function(err) {
+      db.run("INSERT INTO products (id, name, description, price, photos, stock, creator_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [product.id, product.name, product.description, product.price, JSON.stringify(product.photos || []), product.stock || 10, product.creator_id], function(err) {
           if (err) reject(err);
           else resolve({ id: product.id, ...product });
         });
@@ -248,14 +283,14 @@ const dbHelpers = {
 
   updateProduct: (id, updates) => {
     return new Promise((resolve, reject) => {
-      const fields = Object.keys(updates).map(key => `₱{key} = ?`).join(', ');
+      const fields = Object.keys(updates).map(key => `${key} = ?`).join(', ');
       const values = Object.values(updates);
       if (updates.photos) {
         values[values.indexOf(updates.photos)] = JSON.stringify(updates.photos);
       }
       values.push(id);
       
-      db.run(`UPDATE products SET ₱{fields} WHERE id = ?`, values, function(err) {
+      db.run(`UPDATE products SET ${fields} WHERE id = ?`, values, function(err) {
         if (err) reject(err);
         else resolve();
       });
@@ -303,6 +338,21 @@ const dbHelpers = {
   // Story operations
   getAllStories: () => {
     return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM stories WHERE status = 'approved' ORDER BY created_at DESC", (err, rows) => {
+        if (err) reject(err);
+        else {
+          const stories = rows.map(row => ({
+            ...row,
+            media: JSON.parse(row.media || '[]')
+          }));
+          resolve(stories);
+        }
+      });
+    });
+  },
+
+  getAllStoriesForAdmin: () => {
+    return new Promise((resolve, reject) => {
       db.all("SELECT * FROM stories ORDER BY created_at DESC", (err, rows) => {
         if (err) reject(err);
         else {
@@ -328,6 +378,21 @@ const dbHelpers = {
 
   // Campaign operations
   getAllCampaigns: () => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM campaigns WHERE status = 'approved' ORDER BY created_at DESC", (err, rows) => {
+        if (err) reject(err);
+        else {
+          const campaigns = rows.map(row => ({
+            ...row,
+            photos: JSON.parse(row.photos || '[]')
+          }));
+          resolve(campaigns);
+        }
+      });
+    });
+  },
+
+  getAllCampaignsForAdmin: () => {
     return new Promise((resolve, reject) => {
       db.all("SELECT * FROM campaigns ORDER BY created_at DESC", (err, rows) => {
         if (err) reject(err);
@@ -368,6 +433,98 @@ const dbHelpers = {
       db.run("UPDATE campaigns SET raised_amount = raised_amount + ? WHERE id = ?", [amount, campaignId], function(err) {
         if (err) reject(err);
         else resolve();
+      });
+    });
+  },
+
+  // Validation operations
+  validateContent: (type, id, status, validatedBy) => {
+    return new Promise((resolve, reject) => {
+      const table = type === 'product' ? 'products' : type === 'story' ? 'stories' : 'campaigns';
+      const idField = type === 'product' ? 'id' : type === 'story' ? 'id' : 'id';
+      
+      db.run(`UPDATE ${table} SET status = ?, validated_by = ?, validated_at = CURRENT_TIMESTAMP WHERE ${idField} = ?`, 
+        [status, validatedBy, id], function(err) {
+          if (err) reject(err);
+          else resolve();
+        });
+    });
+  },
+
+  getPendingContent: () => {
+    return new Promise((resolve, reject) => {
+      const queries = [
+        "SELECT 'product' as type, id, name as title, description, created_at, 'pending' as status FROM products WHERE status = 'pending'",
+        "SELECT 'story' as type, id, title, content as description, created_at, status FROM stories WHERE status = 'pending'",
+        "SELECT 'campaign' as type, id, title, description, created_at, status FROM campaigns WHERE status = 'pending'"
+      ];
+      
+      Promise.all(queries.map(query => 
+        new Promise((resolve, reject) => {
+          db.all(query, (err, rows) => {
+            if (err) reject(err);
+            else resolve(rows);
+          });
+        })
+      )).then(results => {
+        const allPending = results.flat();
+        resolve(allPending.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+      }).catch(reject);
+    });
+  },
+
+  // Delete operations
+  deleteProduct: (id) => {
+    return new Promise((resolve, reject) => {
+      db.run("DELETE FROM products WHERE id = ?", [id], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  deleteStory: (id) => {
+    return new Promise((resolve, reject) => {
+      db.run("DELETE FROM stories WHERE id = ?", [id], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  deleteCampaign: (id) => {
+    return new Promise((resolve, reject) => {
+      db.run("DELETE FROM campaigns WHERE id = ?", [id], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  // Get content by ID for ownership verification
+  getProductById: (id) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT * FROM products WHERE id = ?", [id], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+  },
+
+  getStoryById: (id) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT * FROM stories WHERE id = ?", [id], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+  },
+
+  getCampaignById: (id) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT * FROM campaigns WHERE id = ?", [id], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
       });
     });
   }

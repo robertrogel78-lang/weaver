@@ -14,7 +14,7 @@ app.post('/api/register', async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
     if (!name || !email || !password || !role) return res.status(400).json({ error: 'Missing fields' });
-    if (!['Customer', 'Weaver', 'NGO'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    if (!['Customer', 'Weaver', 'NGO', 'Admin'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
     
     const existingUser = await dbHelpers.findUserByEmail(email);
     if (existingUser) return res.status(409).json({ error: 'Email already registered' });
@@ -183,7 +183,8 @@ app.post('/api/products', requireAuth, async (req, res) => {
       description, 
       price: Number(price), 
       photos: [photo || ''], 
-      stock: 10 
+      stock: 10,
+      creator_id: req.user.id
     };
     
     await dbHelpers.createProduct(product);
@@ -235,13 +236,49 @@ app.post('/api/stories', requireAuth, async (req, res) => {
       title, 
       content, 
       media: [], 
-      author_id: req.user.id 
+      author_id: req.user.id,
+      status: 'pending'
     };
     
     await dbHelpers.createStory(story);
     res.status(201).json(story);
   } catch (error) {
     console.error('Create story error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Story validation endpoints (Admin only)
+app.get('/api/stories/pending', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Only Admins can view pending stories' });
+    }
+    
+    const stories = await dbHelpers.getPendingStories();
+    res.json(stories);
+  } catch (error) {
+    console.error('Get pending stories error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/stories/:id/validate', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Only Admins can validate stories' });
+    }
+    
+    const { status } = req.body;
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be approved or rejected' });
+    }
+    
+    await dbHelpers.validateStory(req.params.id, status, req.user.id);
+    const story = await dbHelpers.getStoryById(req.params.id);
+    res.json(story);
+  } catch (error) {
+    console.error('Validate story error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -306,6 +343,130 @@ app.post('/api/donate', requireAuth, async (req, res) => {
     res.json({ ok: true, donation, campaign: updatedCampaign });
   } catch (error) {
     console.error('Donation error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Admin validation endpoints
+app.get('/api/admin/pending', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const pendingContent = await dbHelpers.getPendingContent();
+    res.json(pendingContent);
+  } catch (error) {
+    console.error('Get pending content error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/admin/validate', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const { type, id, status } = req.body;
+    if (!['product', 'story', 'campaign'].includes(type)) {
+      return res.status(400).json({ error: 'Invalid content type' });
+    }
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    
+    await dbHelpers.validateContent(type, id, status, req.user.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Validation error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/admin/products', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const products = await dbHelpers.getAllProductsForAdmin();
+    res.json(products);
+  } catch (error) {
+    console.error('Get admin products error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/admin/stories', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const stories = await dbHelpers.getAllStoriesForAdmin();
+    res.json(stories);
+  } catch (error) {
+    console.error('Get admin stories error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/admin/campaigns', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const campaigns = await dbHelpers.getAllCampaignsForAdmin();
+    res.json(campaigns);
+  } catch (error) {
+    console.error('Get admin campaigns error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete endpoints
+app.delete('/api/products/:id', requireAuth, async (req, res) => {
+  try {
+    const product = await dbHelpers.getProductById(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    
+    // Only allow deletion by creator or admin
+    if (req.user.role !== 'Admin' && product.creator_id !== req.user.id) {
+      return res.status(403).json({ error: 'Not authorized to delete this product' });
+    }
+    
+    await dbHelpers.deleteProduct(req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete product error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.delete('/api/stories/:id', requireAuth, async (req, res) => {
+  try {
+    const story = await dbHelpers.getStoryById(req.params.id);
+    if (!story) return res.status(404).json({ error: 'Story not found' });
+    
+    // Only allow deletion by creator or admin
+    if (req.user.role !== 'Admin' && story.author_id !== req.user.id) {
+      return res.status(403).json({ error: 'Not authorized to delete this story' });
+    }
+    
+    await dbHelpers.deleteStory(req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete story error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.delete('/api/campaigns/:id', requireAuth, async (req, res) => {
+  try {
+    const campaign = await dbHelpers.getCampaignById(req.params.id);
+    if (!campaign) return res.status(404).json({ error: 'Campaign not found' });
+    
+    // Only allow deletion by creator or admin
+    if (req.user.role !== 'Admin' && campaign.creator_id !== req.user.id) {
+      return res.status(403).json({ error: 'Not authorized to delete this campaign' });
+    }
+    
+    await dbHelpers.deleteCampaign(req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete campaign error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

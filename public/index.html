@@ -14,6 +14,7 @@
       <li data-tab="shop" class="is-active">SHOP</li>
       <li data-tab="weaver">WEAVER CONSOLE</li>
       <li data-tab="ngo">NGO CONSOLE</li>
+      <li data-tab="admin">ADMIN PANEL</li>
     </ul>
     <div class="actions">
       <button id="openAuth" title="Register / Login">Sign in</button>
@@ -67,6 +68,10 @@
           <button type="submit">Post</button>
         </form>
       </div>
+      <div class="panel">
+        <div class="panel-head"><h3>My Content</h3></div>
+        <div id="myContent" class="my-content"></div>
+      </div>
     </section>
 
     <section id="tab-ngo" class="tab">
@@ -79,6 +84,29 @@
           <button type="submit">Create</button>
         </form>
       </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Create Story</h3></div>
+        <form id="storyFormNGO" class="inline-form">
+          <input name="title" placeholder="Title" required />
+          <input name="content" placeholder="Content" />
+          <button type="submit">Post</button>
+        </form>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>My Content</h3></div>
+        <div id="myContentNGO" class="my-content"></div>
+      </div>
+    </section>
+
+    <section id="tab-admin" class="tab">
+      <div class="panel">
+        <div class="panel-head"><h3>Content Validation</h3></div>
+        <div class="admin-controls">
+          <button id="loadPending" class="primary">Load Pending Content</button>
+          <button id="loadAllContent" class="secondary">Load All Content</button>
+        </div>
+        <div id="adminContent" class="admin-content"></div>
+      </div>
     </section>
 
     <footer class="footer">Demo only. © WEAVE</footer>
@@ -86,9 +114,9 @@
 
   <!-- Auth Modal -->
   <section id="authModal" class="modal">
-    <div class="sheet auth-dual">
-      <div class="auth-card">
-        <h3>Login</h3>
+    <div class="sheet auth-single">
+      <div class="auth-card active" id="loginCard">
+        <h3>Sign In</h3>
         <form id="loginForm" class="stack">
           <input name="email" type="email" placeholder="Enter your email" required />
           <input name="password" type="password" placeholder="Enter your password" required />
@@ -96,13 +124,13 @@
             <a class="muted" href="#" onclick="alert('Demo: not implemented')">Forgot password?</a>
             <span></span>
           </div>
-          <button type="submit" class="primary">Login</button>
-          <div class="muted small">Don’t have an account? <a href="#" id="gotoSignup">Signup</a></div>
+          <button type="submit" class="primary">Sign In</button>
+          <div class="muted small">Don't have an account? <a href="#" id="gotoSignup">Sign Up</a></div>
         </form>
       </div>
   
-      <div class="auth-card">
-        <h3>Signup</h3>
+      <div class="auth-card" id="signupCard">
+        <h3>Sign Up</h3>
         <form id="registerForm" class="stack">
           <input name="name" placeholder="Full name" required />
           <input name="email" type="email" placeholder="Enter your email" required />
@@ -112,9 +140,10 @@
             <option value="Customer">Customer</option>
             <option value="Weaver">Weaver</option>
             <option value="NGO">NGO</option>
+            <option value="Admin">Admin</option>
           </select>
-          <button type="submit" class="primary">Signup</button>
-          <div class="muted small">Already have an account? <a href="#" id="gotoLogin">Login</a></div>
+          <button type="submit" class="primary">Sign Up</button>
+          <div class="muted small">Already have an account? <a href="#" id="gotoLogin">Sign In</a></div>
         </form>
       </div>
   
