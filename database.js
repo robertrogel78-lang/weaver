@@ -132,16 +132,16 @@ function seedInitialData(callback) {
 
     // Seed products - CORDILLERA WEAVING CULTURE (10 products)
     const products = [
-      { id: 'p1', name: 'Ifugao Woven Fabric (Red with stripes)', description: 'Handwoven Ifugao textile with bold red and black stripes. Perfect for clothing, crafts, and cultural wear.', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product1.jpg']), stock: 12, badge: 'NEW' },
-      { id: 'p2', name: 'Ikat Weave (Black with colorful designs)', description: 'Traditional Ikat handwoven fabric featuring intricate geometric patterns. A vibrant piece for garments or home décor.', price: 19, photos: JSON.stringify(['http://localhost:3000/images/products/product2.jpg']), stock: 18, badge: 'NEW' },
-      { id: 'p3', name: 'Cordillera Woven Cloth (Shoulder wear)', description: 'Authentic Cordillera woven fabric, lightweight and versatile. Can be worn as a sash, scarf, or accent cloth.', price: 39, photos: JSON.stringify(['http://localhost:3000/images/products/product3.jpg']), stock: 9, badge: 'HOT' },
-      { id: 'p4', name: 'Handwoven Textile (Woman weaving)', description: 'Authentic handwoven fabric made on a traditional backstrap loom. A cultural masterpiece for collectors and designers.', price: 49, photos: JSON.stringify(['http://localhost:3000/images/products/product4.jpg']), stock: 10 },
-      { id: 'p5', name: 'Ifugao Woven Scarf (Red with fringes)', description: 'Elegant handwoven scarf from Ifugao. Perfect as an accessory or souvenir with rich cultural heritage.', price: 14, photos: JSON.stringify(['http://localhost:3000/images/products/product5.jpg']), stock: 30, badge: 'TREND' },
-      { id: 'p6', name: 'Philippine Handwoven Fabrics (Mixed colors)', description: 'A collection of authentic Philippine weaves: Inabel, Ikat, Hablon, and more. Ideal for fashion and home projects.', price: 29, photos: JSON.stringify(['http://localhost:3000/images/products/product6.jpg']), stock: 7 },
-      { id: 'p7', name: 'Modern Fashion Denim Outfit', description: 'Trendy denim jacket and bralette set. Casual, chic, and easy to style for everyday wear.', price: 12, photos: JSON.stringify(['http://localhost:3000/images/products/product7.jpg']), stock: 25 },
-      { id: 'p8', name: 'Inabel Blouse (Brown with diamond designs)', description: 'Stylish blouse made from Inabel fabric, blending tradition with modern fashion. Comfortable and unique.', price: 9, photos: JSON.stringify(['http://localhost:3000/images/products/product8.jpg']), stock: 40 },
-      { id: 'p9', name: 'Cordillera Woven Earrings', description: 'Handmade earrings crafted from Cordillera fabric and beads. Adds a cultural touch to any outfit.', price: 24, photos: JSON.stringify(['http://localhost:3000/images/products/product9.jpg']), stock: 16 },
-      { id: 'p10', name: 'Cordillera Woven Face Mask', description: 'Reusable face mask made with handwoven Cordillera fabric. Stylish, eco-friendly, and breathable', price: 16, photos: JSON.stringify(['http://localhost:3000/images/products/product10.jpg']), stock: 22 }
+      { id: 'p1', name: 'Ifugao Woven Fabric (Red with stripes)', description: 'Handwoven Ifugao textile with bold red and black stripes. Perfect for clothing, crafts, and cultural wear.', price: 950, photos: JSON.stringify(['http://localhost:3000/images/products/product1.jpg']), stock: 12, badge: 'NEW' },
+      { id: 'p2', name: 'Ikat Weave (Black with colorful designs)', description: 'Traditional Ikat handwoven fabric featuring intricate geometric patterns. A vibrant piece for garments or home décor.', price: 950, photos: JSON.stringify(['http://localhost:3000/images/products/product2.jpg']), stock: 18, badge: 'NEW' },
+      { id: 'p3', name: 'Cordillera Woven Cloth (Shoulder wear)', description: 'Authentic Cordillera woven fabric, lightweight and versatile. Can be worn as a sash, scarf, or accent cloth.', price: 1950, photos: JSON.stringify(['http://localhost:3000/images/products/product3.jpg']), stock: 9, badge: 'HOT' },
+      { id: 'p4', name: 'Handwoven Textile (Woman weaving)', description: 'Authentic handwoven fabric made on a traditional backstrap loom. A cultural masterpiece for collectors and designers.', price: 2450, photos: JSON.stringify(['http://localhost:3000/images/products/product4.jpg']), stock: 10 },
+      { id: 'p5', name: 'Ifugao Woven Scarf (Red with fringes)', description: 'Elegant handwoven scarf from Ifugao. Perfect as an accessory or souvenir with rich cultural heritage.', price: 700, photos: JSON.stringify(['http://localhost:3000/images/products/product5.jpg']), stock: 30, badge: 'TREND' },
+      { id: 'p6', name: 'Philippine Handwoven Fabrics (Mixed colors)', description: 'A collection of authentic Philippine weaves: Inabel, Ikat, Hablon, and more. Ideal for fashion and home projects.', price: 1450, photos: JSON.stringify(['http://localhost:3000/images/products/product6.jpg']), stock: 7 },
+      { id: 'p7', name: 'Modern Fashion Denim Outfit', description: 'Trendy denim jacket and bralette set. Casual, chic, and easy to style for everyday wear.', price: 600, photos: JSON.stringify(['http://localhost:3000/images/products/product7.jpg']), stock: 25 },
+      { id: 'p8', name: 'Inabel Blouse (Brown with diamond designs)', description: 'Stylish blouse made from Inabel fabric, blending tradition with modern fashion. Comfortable and unique.', price: 450, photos: JSON.stringify(['http://localhost:3000/images/products/product8.jpg']), stock: 40 },
+      { id: 'p9', name: 'Cordillera Woven Earrings', description: 'Handmade earrings crafted from Cordillera fabric and beads. Adds a cultural touch to any outfit.', price: 1200, photos: JSON.stringify(['http://localhost:3000/images/products/product9.jpg']), stock: 16 },
+      { id: 'p10', name: 'Cordillera Woven Face Mask', description: 'Reusable face mask made with handwoven Cordillera fabric. Stylish, eco-friendly, and breathable', price: 800, photos: JSON.stringify(['http://localhost:3000/images/products/product10.jpg']), stock: 22 }
     ];
 
     const stmt = db.prepare("INSERT INTO products (id, name, description, price, photos, stock, badge, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
@@ -175,10 +175,10 @@ function seedInitialData(callback) {
 function seedCampaigns() {
   // Seed initial campaigns - CORDILLERA WEAVING CULTURE (2 campaigns)
   db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 
-    ['c1', 'DOT opens bazaar, exhibit of Cordillera weave', 'A Department of Tourism initiative showcasing Cordilleran handwoven textiles.', 500, 120, JSON.stringify(['http://localhost:3000/images/campaigns/image1.jpg']), 'system', 'approved']);
+    ['c1', 'DOT opens bazaar, exhibit of Cordillera weave', 'A Department of Tourism initiative showcasing Cordilleran handwoven textiles.', 25000, 6000, JSON.stringify(['http://localhost:3000/images/campaigns/image1.jpg']), 'system', 'approved']);
   
   db.run("INSERT INTO campaigns (id, title, description, target_amount, raised_amount, photos, creator_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 
-    ['c2', 'Masks Reveal History of Cordillera Fabrics', 'A cultural innovation during the COVID-19 pandemic.', 800, 250, JSON.stringify(['http://localhost:3000/images/campaigns/image3.jpg']), 'system', 'approved']);
+    ['c2', 'Masks Reveal History of Cordillera Fabrics', 'A cultural innovation during the COVID-19 pandemic.', 40000, 12500, JSON.stringify(['http://localhost:3000/images/campaigns/image3.jpg']), 'system', 'approved']);
 }
 
 // Database helper functions

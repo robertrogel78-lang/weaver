@@ -230,12 +230,12 @@ app.post('/api/stories', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'Only Weavers/NGOs can create stories' });
     }
     
-    const { title, content } = req.body;
+    const { title, content, media } = req.body;
     const story = { 
       id: nanoid(), 
       title, 
       content, 
-      media: [], 
+      media: Array.isArray(media) ? media : (media ? [media] : []), 
       author_id: req.user.id,
       status: 'pending'
     };
