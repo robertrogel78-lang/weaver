@@ -372,7 +372,43 @@ app.post('/api/admin/validate', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Invalid status' });
     }
     
+    // Get content details for notification
+    let content = null;
+    let creatorId = null;
+    
+    if (type === 'product') {
+      content = await dbHelpers.getProductById(id);
+      creatorId = content?.creator_id;
+    } else if (type === 'story') {
+      content = await dbHelpers.getStoryById(id);
+      creatorId = content?.author_id;
+    } else if (type === 'campaign') {
+      content = await dbHelpers.getCampaignById(id);
+      creatorId = content?.creator_id;
+    }
+    
+    if (!content) {
+      return res.status(404).json({ error: 'Content not found' });
+    }
+    
+    // Validate the content
     await dbHelpers.validateContent(type, id, status, req.user.id);
+    
+    // Create notification for the content creator
+    if (creatorId) {
+      const notification = {
+        id: nanoid(),
+        user_id: creatorId,
+        type: status === 'approved' ? 'approval' : 'rejection',
+        content_type: type,
+        content_id: id,
+        title: `${type.charAt(0).toUpperCase() + type.slice(1)} ${status === 'approved' ? 'Approved' : 'Rejected'}`,
+        message: `Your ${type} "${content.title || content.name}" has been ${status} by an administrator.`
+      };
+      
+      await dbHelpers.createNotification(notification);
+    }
+    
     res.json({ ok: true });
   } catch (error) {
     console.error('Validation error:', error);
@@ -467,6 +503,214 @@ app.delete('/api/campaigns/:id', requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     console.error('Delete campaign error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Notification endpoints
+app.get('/api/notifications', requireAuth, async (req, res) => {
+  try {
+    const notifications = await dbHelpers.getUserNotifications(req.user.id);
+    res.json(notifications);
+  } catch (error) {
+    console.error('Get notifications error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/notifications/count', requireAuth, async (req, res) => {
+  try {
+    const count = await dbHelpers.getUnreadNotificationCount(req.user.id);
+    res.json({ count });
+  } catch (error) {
+    console.error('Get notification count error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/notifications/:id/read', requireAuth, async (req, res) => {
+  try {
+    await dbHelpers.markNotificationAsRead(req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Mark notification as read error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/notifications/read-all', requireAuth, async (req, res) => {
+  try {
+    await dbHelpers.markAllNotificationsAsRead(req.user.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Mark all notifications as read error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Order endpoints
+app.get('/api/orders', requireAuth, async (req, res) => {
+  try {
+    const orders = await dbHelpers.getUserOrders(req.user.id);
+    res.json(orders);
+  } catch (error) {
+    console.error('Get user orders error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.get('/api/orders/:id', requireAuth, async (req, res) => {
+  try {
+    const order = await dbHelpers.getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    
+    // Check if user owns the order or is admin
+    if (order.user_id !== req.user.id && req.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Not authorized to view this order' });
+    }
+    
+    const orderItems = await dbHelpers.getOrderItems(req.params.id);
+    res.json({ ...order, items: orderItems });
+  } catch (error) {
+    console.error('Get order error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/orders', requireAuth, async (req, res) => {
+  try {
+    const { cart, shippingAddress, shippingMethod, message } = req.body;
+    
+    if (!cart || cart.length === 0) {
+      return res.status(400).json({ error: 'Cart is empty' });
+    }
+    
+    // Calculate totals
+    const products = await dbHelpers.getAllProducts();
+    let subtotal = 0;
+    const orderItems = [];
+    
+    for (const cartItem of cart) {
+      const product = products.find(p => p.id === cartItem.productId);
+      if (!product) {
+        return res.status(400).json({ error: `Product ${cartItem.productId} not found` });
+      }
+      if (product.stock < cartItem.qty) {
+        return res.status(400).json({ error: `Insufficient stock for ${product.name}` });
+      }
+      
+      const itemTotal = product.price * cartItem.qty;
+      subtotal += itemTotal;
+      
+      orderItems.push({
+        product,
+        quantity: cartItem.qty,
+        total: itemTotal
+      });
+    }
+    
+    const shippingCost = subtotal > 2000 ? 0 : 150;
+    const totalAmount = subtotal + shippingCost;
+    
+    // Create order
+    const orderId = nanoid();
+    const orderNumber = dbHelpers.generateOrderNumber();
+    
+    const order = {
+      id: orderId,
+      user_id: req.user.id,
+      order_number: orderNumber,
+      subtotal,
+      shipping_cost: shippingCost,
+      total_amount: totalAmount,
+      shipping_address: JSON.stringify(shippingAddress),
+      shipping_method: shippingMethod,
+      message: message || '',
+      payment_method: 'cash_on_delivery'
+    };
+    
+    await dbHelpers.createOrder(order);
+    
+    // Create order items
+    for (const item of orderItems) {
+      const orderItem = {
+        id: nanoid(),
+        order_id: orderId,
+        product_id: item.product.id,
+        product_name: item.product.name,
+        product_price: item.product.price,
+        quantity: item.quantity,
+        total_price: item.total
+      };
+      await dbHelpers.createOrderItem(orderItem);
+    }
+    
+    // Update product stock
+    for (const item of orderItems) {
+      await dbHelpers.updateProduct(item.product.id, {
+        stock: item.product.stock - item.quantity
+      });
+    }
+    
+    // Clear user's cart
+    await dbHelpers.clearCart(req.user.id);
+    
+    res.status(201).json({ 
+      order: { ...order, items: orderItems },
+      message: 'Order created successfully'
+    });
+  } catch (error) {
+    console.error('Create order error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Admin order management endpoints
+app.get('/api/admin/orders', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const orders = await dbHelpers.getAllOrders();
+    res.json(orders);
+  } catch (error) {
+    console.error('Get all orders error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.put('/api/admin/orders/:id/status', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Admin access required' });
+    
+    const { status, tracking_number } = req.body;
+    const validStatuses = ['pending_payment', 'paid', 'shipped', 'delivered', 'completed', 'cancelled'];
+    
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    
+    const order = await dbHelpers.getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    
+    await dbHelpers.updateOrderStatus(req.params.id, status, { tracking_number });
+    
+    // Create notification for customer
+    const notification = {
+      id: nanoid(),
+      user_id: order.user_id,
+      type: 'approval', // Using approval type for order updates
+      content_type: 'order',
+      content_id: order.id,
+      title: `Order ${status.replace('_', ' ').toUpperCase()}`,
+      message: `Your order ${order.order_number} status has been updated to: ${status.replace('_', ' ').toUpperCase()}${tracking_number ? ` (Tracking: ${tracking_number})` : ''}.`
+    };
+    
+    await dbHelpers.createNotification(notification);
+    
+    const updatedOrder = await dbHelpers.getOrderById(req.params.id);
+    res.json(updatedOrder);
+  } catch (error) {
+    console.error('Update order status error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

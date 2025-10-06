@@ -1,4 +1,4 @@
-const state = { token: null, user: null, cart: [], products: [], address: null };
+const state = { token: null, user: null, cart: [], products: [], address: null, notifications: [], unreadCount: 0 };
 
 const DEFAULT_ADDRESS = {
   name: 'John Doe',
@@ -129,21 +129,25 @@ function setSession(user, token) {
   state.token = token || null;
   $('#whoami').textContent = user ? `${user.role}: ${user.name}` : 'Guest';
   $('#logoutBtn').style.display = user ? 'inline-block' : 'none';
+  $('#openNotifications').style.display = user ? 'inline-block' : 'none';
   refreshCartCount();
   toggleRoleTabs();
+  if (user) {
+    loadNotifications();
+  } else {
+    state.notifications = [];
+    state.unreadCount = 0;
+    updateNotificationUI();
+  }
 }
 
 function toggleRoleTabs() {
+  $('#tab-orders').style.display = (state.user?.role === 'Customer') ? 'block' : 'none';
   $('#tab-weaver').style.display = (state.user?.role === 'Weaver') ? 'block' : 'none';
   $('#tab-ngo').style.display = (state.user?.role === 'NGO') ? 'block' : 'none';
   $('#tab-admin').style.display = (state.user?.role === 'Admin') ? 'block' : 'none';
 }
 
-function showTab(name) {
-  $$('.menu li').forEach(li => li.classList.toggle('is-active', li.dataset.tab === name));
-  $$('.tab').forEach(t => t.classList.remove('visible'));
-  $(`#tab-${name}`).classList.add('visible');
-}
 
 async function login(email, password) {
   const res = await api('/api/login', { method: 'POST', body: JSON.stringify({ email, password }) });
@@ -208,6 +212,40 @@ function bindGlobals() {
 
   $('#placeOrder').addEventListener('click', async () => {
     await processOrder();
+  });
+
+  // Notification event listeners
+  $('#openNotifications').addEventListener('click', async () => {
+    if (!state.user) { showAuth('login'); return; }
+    await loadNotifications();
+    $('#notificationsDrawer').style.display = 'flex';
+    $('#notificationsDrawer .sheet').classList.add('cart-drawer-open');
+  });
+
+  $('#closeNotifications').addEventListener('click', () => {
+    $('#notificationsDrawer .sheet').addEventListener('animationend', () => {}, { once: true });
+    $('#notificationsDrawer .sheet').classList.add('cart-drawer-close');
+    setTimeout(() => {
+      $('#notificationsDrawer').style.display = 'none';
+      $('#notificationsDrawer .sheet').classList.remove('cart-drawer-close');
+    }, 300);
+  });
+
+  $('#markAllRead').addEventListener('click', async () => {
+    if (!state.user) return;
+    try {
+      await api('/api/notifications/read-all', { method: 'POST' });
+      await loadNotifications();
+      showToast('All notifications marked as read');
+    } catch (error) {
+      console.error('Error marking notifications as read:', error);
+    }
+  });
+
+  // Order management event listeners
+  $('#loadOrders')?.addEventListener('click', async () => {
+    if (!state.user || state.user.role !== 'Admin') return;
+    await loadAdminOrders();
   });
 }
 
@@ -938,15 +976,31 @@ async function processOrder() {
   btn.disabled = true;
   
   try {
-    const r = await api('/api/cart/checkout', { method: 'POST', body: JSON.stringify({}) });
+    // Get shipping method
+    const selectedShipping = document.querySelector('.shipping-option.selected');
+    const shippingMethod = selectedShipping ? selectedShipping.querySelector('.shipping-name').textContent : 'Standard Local';
+    
+    // Get message
+    const messageInput = document.querySelector('.message-input');
+    const message = messageInput ? messageInput.value : '';
+    
+    // Prepare order data
+    const orderData = {
+      cart: state.cart,
+      shippingAddress: state.address,
+      shippingMethod: shippingMethod,
+      message: message
+    };
+    
+    const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(orderData) });
     
     if (r.error) {
       showToast(r.error, 'error');
       return;
     }
     
-    // Success - show confirmation
-    showToast('Order placed successfully! Thank you for your purchase.', 'success');
+    // Success - show confirmation with order number
+    showToast(`Order placed successfully! Order #${r.order.order_number}`, 'success');
     
     // Hide checkout page and refresh
     hideCheckoutPage();
@@ -954,10 +1008,355 @@ async function processOrder() {
     refreshAll();
     
   } catch (error) {
+    console.error('Order processing error:', error);
     showToast('Order failed. Please try again.', 'error');
   } finally {
     btn.textContent = originalText;
     btn.disabled = false;
+  }
+}
+
+// Notification functions
+async function loadNotifications() {
+  if (!state.user) return;
+  
+  try {
+    const notifications = await api('/api/notifications');
+    state.notifications = notifications || [];
+    state.unreadCount = state.notifications.filter(n => !n.is_read).length;
+    updateNotificationUI();
+  } catch (error) {
+    console.error('Error loading notifications:', error);
+  }
+}
+
+function updateNotificationUI() {
+  const countEl = $('#notificationCount');
+  const itemCountEl = $('#notificationItemCount');
+  
+  if (countEl) {
+    countEl.textContent = state.unreadCount;
+    countEl.style.display = state.unreadCount > 0 ? 'inline' : 'none';
+  }
+  
+  if (itemCountEl) {
+    itemCountEl.textContent = state.notifications.length;
+  }
+  
+  renderNotifications();
+}
+
+function renderNotifications() {
+  const notificationsList = $('#notificationsList');
+  const emptyNotifications = $('#emptyNotifications');
+  
+  if (!notificationsList) return;
+  
+  notificationsList.innerHTML = '';
+  
+  if (state.notifications.length === 0) {
+    emptyNotifications.style.display = 'block';
+    return;
+  }
+  
+  emptyNotifications.style.display = 'none';
+  
+  state.notifications.forEach(notification => {
+    const li = document.createElement('li');
+    li.className = `notification-item ${notification.is_read ? '' : 'unread'}`;
+    
+    const iconClass = notification.type === 'approval' ? 'approval' : 'rejection';
+    const iconText = notification.type === 'approval' ? '✓' : '✗';
+    const timeAgo = getTimeAgo(notification.created_at);
+    
+    li.innerHTML = `
+      <div class="notification-icon ${iconClass}">${iconText}</div>
+      <div class="notification-content">
+        <div class="notification-title">${notification.title}</div>
+        <div class="notification-message">${notification.message}</div>
+        <div class="notification-time">${timeAgo}</div>
+        <div class="notification-type">${notification.content_type}</div>
+      </div>
+    `;
+    
+    // Mark as read when clicked
+    li.addEventListener('click', async () => {
+      if (!notification.is_read) {
+        try {
+          await api(`/api/notifications/${notification.id}/read`, { method: 'POST' });
+          notification.is_read = 1;
+          state.unreadCount = Math.max(0, state.unreadCount - 1);
+          updateNotificationUI();
+        } catch (error) {
+          console.error('Error marking notification as read:', error);
+        }
+      }
+    });
+    
+    notificationsList.appendChild(li);
+  });
+}
+
+function getTimeAgo(dateString) {
+  const now = new Date();
+  const date = new Date(dateString);
+  const diffInSeconds = Math.floor((now - date) / 1000);
+  
+  if (diffInSeconds < 60) return 'Just now';
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  
+  return date.toLocaleDateString();
+}
+
+// Update notification count periodically for logged-in users
+setInterval(() => {
+  if (state.user) {
+    loadNotifications();
+  }
+}, 30000); // Check every 30 seconds
+
+// Order functions
+async function loadUserOrders() {
+  if (!state.user) return;
+  
+  try {
+    const orders = await api('/api/orders');
+    renderUserOrders(orders || []);
+  } catch (error) {
+    console.error('Error loading user orders:', error);
+    const ordersList = $('#ordersList');
+    if (ordersList) {
+      ordersList.innerHTML = '<div class="loading">Error loading orders. Please try again.</div>';
+    }
+  }
+}
+
+function renderUserOrders(orders) {
+  const ordersList = $('#ordersList');
+  if (!ordersList) return;
+  
+  ordersList.innerHTML = '';
+  
+  if (orders.length === 0) {
+    ordersList.innerHTML = `
+      <div class="empty-orders">
+        <div class="empty-icon">📦</div>
+        <h3>No orders yet</h3>
+        <p>Your orders will appear here once you make a purchase.</p>
+      </div>
+    `;
+    return;
+  }
+  
+  orders.forEach(order => {
+    const orderCard = document.createElement('div');
+    orderCard.className = 'order-card';
+    
+    const orderDate = new Date(order.created_at).toLocaleDateString();
+    const statusText = order.status.replace('_', ' ').toUpperCase();
+    
+    orderCard.innerHTML = `
+      <div class="order-header">
+        <div>
+          <div class="order-number">${order.order_number}</div>
+          <div class="order-date">${orderDate}</div>
+        </div>
+        <div class="order-status ${order.status}">${statusText}</div>
+      </div>
+      <div class="order-details">
+        <div class="order-total">Total: ₱${order.total_amount.toLocaleString()}</div>
+        ${order.tracking_number ? `<div class="order-tracking">Tracking: ${order.tracking_number}</div>` : ''}
+      </div>
+      <div class="order-actions">
+        <button class="view-order-details" data-order-id="${order.id}">View Details</button>
+      </div>
+    `;
+    
+    // Add event listener for view details
+    orderCard.querySelector('.view-order-details').addEventListener('click', () => {
+      viewOrderDetails(order.id);
+    });
+    
+    ordersList.appendChild(orderCard);
+  });
+}
+
+async function viewOrderDetails(orderId) {
+  try {
+    const orderDetails = await api(`/api/orders/${orderId}`);
+    showOrderDetailsModal(orderDetails);
+  } catch (error) {
+    console.error('Error loading order details:', error);
+    showToast('Error loading order details', 'error');
+  }
+}
+
+function showOrderDetailsModal(order) {
+  // Create modal for order details
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.style.display = 'flex';
+  
+  const orderDate = new Date(order.created_at).toLocaleDateString();
+  const statusText = order.status.replace('_', ' ').toUpperCase();
+  
+  modal.innerHTML = `
+    <div class="sheet" style="width: min(600px, 92%); max-height: 80vh; overflow-y: auto;">
+      <div class="sheet-head">
+        <strong>Order Details - ${order.order_number}</strong>
+        <button class="ghost close-order-modal">✕</button>
+      </div>
+      <div style="padding: 16px;">
+        <div style="display: grid; gap: 16px;">
+          <div>
+            <h4>Order Information</h4>
+            <p><strong>Status:</strong> <span class="order-status ${order.status}">${statusText}</span></p>
+            <p><strong>Date:</strong> ${orderDate}</p>
+            <p><strong>Total:</strong> ₱${order.total_amount.toLocaleString()}</p>
+            ${order.tracking_number ? `<p><strong>Tracking:</strong> ${order.tracking_number}</p>` : ''}
+          </div>
+          <div>
+            <h4>Shipping Address</h4>
+            <p>${JSON.parse(order.shipping_address).name}</p>
+            <p>${JSON.parse(order.shipping_address).address}</p>
+            <p>${JSON.parse(order.shipping_address).phone}</p>
+          </div>
+          <div>
+            <h4>Order Items</h4>
+            <div class="order-items">
+              ${order.items.map(item => `
+                <div class="order-item">
+                  <div class="order-item-details">
+                    <div class="order-item-name">${item.product_name}</div>
+                    <div class="order-item-quantity">Qty: ${item.quantity}</div>
+                  </div>
+                  <div class="order-item-price">₱${item.total_price.toLocaleString()}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  
+  document.body.appendChild(modal);
+  
+  // Close modal event listener
+  modal.querySelector('.close-order-modal').addEventListener('click', () => {
+    document.body.removeChild(modal);
+  });
+  
+  // Close on backdrop click
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) {
+      document.body.removeChild(modal);
+    }
+  });
+}
+
+async function loadAdminOrders() {
+  if (!state.user || state.user.role !== 'Admin') return;
+  
+  try {
+    const orders = await api('/api/admin/orders');
+    renderAdminOrders(orders || []);
+  } catch (error) {
+    console.error('Error loading admin orders:', error);
+    const adminOrders = $('#adminOrders');
+    if (adminOrders) {
+      adminOrders.innerHTML = '<div class="loading">Error loading orders. Please try again.</div>';
+    }
+  }
+}
+
+function renderAdminOrders(orders) {
+  const adminOrders = $('#adminOrders');
+  if (!adminOrders) return;
+  
+  adminOrders.innerHTML = '';
+  
+  if (orders.length === 0) {
+    adminOrders.innerHTML = `
+      <div class="empty-orders">
+        <div class="empty-icon">📦</div>
+        <h3>No orders found</h3>
+        <p>Orders will appear here once customers make purchases.</p>
+      </div>
+    `;
+    return;
+  }
+  
+  orders.forEach(order => {
+    const orderCard = document.createElement('div');
+    orderCard.className = 'admin-order-card';
+    
+    const orderDate = new Date(order.created_at).toLocaleDateString();
+    const statusText = order.status.replace('_', ' ').toUpperCase();
+    
+    orderCard.innerHTML = `
+      <div class="admin-order-header">
+        <div class="admin-order-info">
+          <div class="admin-order-number">${order.order_number}</div>
+          <div class="admin-order-customer">Customer ID: ${order.user_id}</div>
+          <div class="admin-order-date">${orderDate}</div>
+        </div>
+        <div class="admin-order-actions">
+          <select class="status-select" data-order-id="${order.id}">
+            <option value="pending_payment" ${order.status === 'pending_payment' ? 'selected' : ''}>Pending Payment</option>
+            <option value="paid" ${order.status === 'paid' ? 'selected' : ''}>Paid</option>
+            <option value="shipped" ${order.status === 'shipped' ? 'selected' : ''}>Shipped</option>
+            <option value="delivered" ${order.status === 'delivered' ? 'selected' : ''}>Delivered</option>
+            <option value="completed" ${order.status === 'completed' ? 'selected' : ''}>Completed</option>
+            <option value="cancelled" ${order.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+          </select>
+          <input type="text" class="tracking-input" placeholder="Tracking number" data-order-id="${order.id}" value="${order.tracking_number || ''}">
+          <button class="update-status-btn" data-order-id="${order.id}">Update</button>
+        </div>
+      </div>
+      <div class="order-details">
+        <div class="order-total">Total: ₱${order.total_amount.toLocaleString()}</div>
+        <div class="order-status ${order.status}">${statusText}</div>
+      </div>
+    `;
+    
+    // Add event listener for update status
+    orderCard.querySelector('.update-status-btn').addEventListener('click', async (e) => {
+      const orderId = e.target.dataset.orderId;
+      const statusSelect = orderCard.querySelector(`.status-select[data-order-id="${orderId}"]`);
+      const trackingInput = orderCard.querySelector(`.tracking-input[data-order-id="${orderId}"]`);
+      
+      const status = statusSelect.value;
+      const trackingNumber = trackingInput.value.trim();
+      
+      try {
+        await api(`/api/admin/orders/${orderId}/status`, {
+          method: 'PUT',
+          body: JSON.stringify({ status, tracking_number: trackingNumber })
+        });
+        showToast('Order status updated successfully');
+        loadAdminOrders(); // Refresh the list
+      } catch (error) {
+        console.error('Error updating order status:', error);
+        showToast('Error updating order status', 'error');
+      }
+    });
+    
+    adminOrders.appendChild(orderCard);
+  });
+}
+
+// Load orders when orders tab is shown
+function showTab(name) {
+  $$('.menu li').forEach(li => li.classList.toggle('is-active', li.dataset.tab === name));
+  $$('.tab').forEach(t => t.classList.remove('visible'));
+  $(`#tab-${name}`).classList.add('visible');
+  
+  // Load data when switching to specific tabs
+  if (name === 'orders' && state.user) {
+    loadUserOrders();
   }
 }
 

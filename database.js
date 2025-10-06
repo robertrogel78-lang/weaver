@@ -99,6 +99,56 @@ function initDatabase() {
         FOREIGN KEY (campaign_id) REFERENCES campaigns (id) ON DELETE CASCADE
       )`);
 
+      // Notifications table
+      db.run(`CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('approval', 'rejection')),
+        content_type TEXT NOT NULL CHECK(content_type IN ('product', 'story', 'campaign')),
+        content_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        is_read BOOLEAN DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )`);
+
+      // Orders table
+      db.run(`CREATE TABLE IF NOT EXISTS orders (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        order_number TEXT UNIQUE NOT NULL,
+        status TEXT DEFAULT 'pending_payment' CHECK(status IN ('pending_payment', 'paid', 'shipped', 'delivered', 'completed', 'cancelled')),
+        subtotal REAL NOT NULL,
+        shipping_cost REAL NOT NULL,
+        total_amount REAL NOT NULL,
+        shipping_address TEXT NOT NULL,
+        shipping_method TEXT NOT NULL,
+        message TEXT,
+        payment_method TEXT DEFAULT 'cash_on_delivery',
+        tracking_number TEXT,
+        shipped_at DATETIME,
+        delivered_at DATETIME,
+        completed_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )`);
+
+      // Order items table
+      db.run(`CREATE TABLE IF NOT EXISTS order_items (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        product_price REAL NOT NULL,
+        quantity INTEGER NOT NULL,
+        total_price REAL NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+        FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
+      )`);
+
       // Seed initial data
       seedInitialData(() => {
         console.log('Database initialized successfully');
@@ -527,6 +577,142 @@ const dbHelpers = {
         else resolve(row);
       });
     });
+  },
+
+  // Notification operations
+  createNotification: (notification) => {
+    return new Promise((resolve, reject) => {
+      db.run("INSERT INTO notifications (id, user_id, type, content_type, content_id, title, message) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [notification.id, notification.user_id, notification.type, notification.content_type, notification.content_id, notification.title, notification.message], function(err) {
+          if (err) reject(err);
+          else resolve({ id: notification.id, ...notification });
+        });
+    });
+  },
+
+  getUserNotifications: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC", [userId], (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  },
+
+  markNotificationAsRead: (notificationId) => {
+    return new Promise((resolve, reject) => {
+      db.run("UPDATE notifications SET is_read = 1 WHERE id = ?", [notificationId], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  markAllNotificationsAsRead: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.run("UPDATE notifications SET is_read = 1 WHERE user_id = ?", [userId], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  getUnreadNotificationCount: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT COUNT(*) as count FROM notifications WHERE user_id = ? AND is_read = 0", [userId], (err, row) => {
+        if (err) reject(err);
+        else resolve(row.count);
+      });
+    });
+  },
+
+  // Order operations
+  createOrder: (order) => {
+    return new Promise((resolve, reject) => {
+      db.run("INSERT INTO orders (id, user_id, order_number, subtotal, shipping_cost, total_amount, shipping_address, shipping_method, message, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [order.id, order.user_id, order.order_number, order.subtotal, order.shipping_cost, order.total_amount, order.shipping_address, order.shipping_method, order.message, order.payment_method], function(err) {
+          if (err) reject(err);
+          else resolve({ id: order.id, ...order });
+        });
+    });
+  },
+
+  createOrderItem: (orderItem) => {
+    return new Promise((resolve, reject) => {
+      db.run("INSERT INTO order_items (id, order_id, product_id, product_name, product_price, quantity, total_price) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [orderItem.id, orderItem.order_id, orderItem.product_id, orderItem.product_name, orderItem.product_price, orderItem.quantity, orderItem.total_price], function(err) {
+          if (err) reject(err);
+          else resolve({ id: orderItem.id, ...orderItem });
+        });
+    });
+  },
+
+  getUserOrders: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC", [userId], (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  },
+
+  getAllOrders: () => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM orders ORDER BY created_at DESC", (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  },
+
+  getOrderById: (orderId) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT * FROM orders WHERE id = ?", [orderId], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+  },
+
+  getOrderItems: (orderId) => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM order_items WHERE order_id = ?", [orderId], (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  },
+
+  updateOrderStatus: (orderId, status, additionalData = {}) => {
+    return new Promise((resolve, reject) => {
+      let updateFields = ['status = ?', 'updated_at = CURRENT_TIMESTAMP'];
+      let values = [status];
+      
+      // Add timestamp fields based on status
+      if (status === 'shipped' && additionalData.tracking_number) {
+        updateFields.push('tracking_number = ?', 'shipped_at = CURRENT_TIMESTAMP');
+        values.push(additionalData.tracking_number);
+      } else if (status === 'shipped') {
+        updateFields.push('shipped_at = CURRENT_TIMESTAMP');
+      } else if (status === 'delivered') {
+        updateFields.push('delivered_at = CURRENT_TIMESTAMP');
+      } else if (status === 'completed') {
+        updateFields.push('completed_at = CURRENT_TIMESTAMP');
+      }
+      
+      values.push(orderId);
+      
+      db.run(`UPDATE orders SET ${updateFields.join(', ')} WHERE id = ?`, values, function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  generateOrderNumber: () => {
+    const timestamp = Date.now().toString();
+    const random = Math.random().toString(36).substring(2, 8).toUpperCase();
+    return `WEAVE-${timestamp.slice(-6)}-${random}`;
   }
 };
 
