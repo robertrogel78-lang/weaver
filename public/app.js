@@ -151,7 +151,21 @@ function toggleRoleTabs() {
 
 async function login(email, password) {
   const res = await api('/api/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-  if (res.error) return alert(res.error);
+  if (res.error) {
+    if (res.requiresVerification) {
+      showVerificationPage(res.email);
+      return;
+    }
+    if (res.pendingApproval) {
+      alert('Your account is pending admin approval. You will receive an email when approved.');
+      return;
+    }
+    if (res.accountSuspended) {
+      alert('Your account has been suspended or rejected. Please contact support.');
+      return;
+    }
+    return alert(res.error);
+  }
   setSession(res.user, res.token);
   await loadCart();
   refreshAll();
@@ -247,6 +261,41 @@ function bindGlobals() {
     if (!state.user || state.user.role !== 'Admin') return;
     await loadAdminOrders();
   });
+
+  // Admin approval event listeners
+  $('#loadPendingApprovals')?.addEventListener('click', async () => {
+    if (!state.user || state.user.role !== 'Admin') return;
+    await loadPendingApprovals();
+  });
+
+  // Terms and conditions modal
+  $('#viewTerms')?.addEventListener('click', e => {
+    e.preventDefault();
+    $('#termsModal').style.display = 'flex';
+  });
+
+  $('#closeTerms')?.addEventListener('click', () => {
+    $('#termsModal').style.display = 'none';
+  });
+
+  // Email verification page
+  $('#resendVerification')?.addEventListener('click', async () => {
+    const email = $('#verification-email').textContent;
+    try {
+      await api('/api/resend-verification', { 
+        method: 'POST', 
+        body: JSON.stringify({ email }) 
+      });
+      showToast('Verification email sent');
+    } catch (error) {
+      showToast('Error sending verification email', 'error');
+    }
+  });
+
+  $('#changeEmail')?.addEventListener('click', () => {
+    hideVerificationPage();
+    showAuth('signup');
+  });
 }
 
 function bindForms() {
@@ -266,19 +315,24 @@ function bindForms() {
     // Close modal first
     $('#authModal').style.display = 'none';
     
-    // Show success message
-    alert('Registration successful! Please log in with your new account.');
-    
-    // Clear the registration form
-    e.target.reset();
-    
-    // Reopen modal in login mode with prefilled email
-    setTimeout(() => {
-      const loginEmail = $('#loginForm').querySelector('input[name="email"]');
-      if (loginEmail) loginEmail.value = payload.email;
-      showAuth('login');
-      $('#loginForm').querySelector('input[name="password"]')?.focus();
-    }, 100);
+    // Show verification page if required
+    if (res.requiresVerification) {
+      showVerificationPage(res.email);
+    } else {
+      // Show success message
+      alert('Registration successful! Please log in with your new account.');
+      
+      // Clear the registration form
+      e.target.reset();
+      
+      // Reopen modal in login mode with prefilled email
+      setTimeout(() => {
+        const loginEmail = $('#loginForm').querySelector('input[name="email"]');
+        if (loginEmail) loginEmail.value = payload.email;
+        showAuth('login');
+        $('#loginForm').querySelector('input[name="password"]')?.focus();
+      }, 100);
+    }
   });
 
   $('#uploadForm')?.addEventListener('submit', async e => {
@@ -1358,6 +1412,138 @@ function showTab(name) {
   if (name === 'orders' && state.user) {
     loadUserOrders();
   }
+  
+  // Auto-load pending approvals when admin views admin panel
+  if (name === 'admin' && state.user && state.user.role === 'Admin') {
+    loadPendingApprovals();
+  }
+}
+
+// Admin approval functions
+async function loadPendingApprovals() {
+  if (!state.user || state.user.role !== 'Admin') return;
+  
+  try {
+    const users = await api('/api/admin/pending-approvals');
+    renderPendingApprovals(users || []);
+  } catch (error) {
+    console.error('Error loading pending approvals:', error);
+    const adminApprovals = $('#adminApprovals');
+    if (adminApprovals) {
+      adminApprovals.innerHTML = '<div class="loading">Error loading approvals. Please try again.</div>';
+    }
+  }
+}
+
+function renderPendingApprovals(users) {
+  const adminApprovals = $('#adminApprovals');
+  if (!adminApprovals) return;
+  
+  adminApprovals.innerHTML = '';
+  
+  if (users.length === 0) {
+    adminApprovals.innerHTML = `
+      <div class="empty-orders">
+        <div class="empty-icon">👥</div>
+        <h3>No pending approvals</h3>
+        <p>All users have been processed.</p>
+      </div>
+    `;
+    return;
+  }
+  
+  users.forEach(user => {
+    const userCard = document.createElement('div');
+    userCard.className = 'admin-user-card';
+    
+    const userDate = new Date(user.created_at).toLocaleDateString();
+    
+    userCard.innerHTML = `
+      <div class="admin-user-header">
+        <div class="admin-user-info">
+          <div class="admin-user-name">${user.name}</div>
+          <div class="admin-user-email">${user.email}</div>
+          <div class="admin-user-role">${user.role}</div>
+          <div class="admin-user-date">Registered: ${userDate}</div>
+        </div>
+        <div class="admin-user-actions">
+          <button class="approve-user-btn" data-user-id="${user.id}">Approve</button>
+          <button class="reject-user-btn" data-user-id="${user.id}">Reject</button>
+        </div>
+      </div>
+    `;
+    
+    // Add event listeners
+    userCard.querySelector('.approve-user-btn').addEventListener('click', async (e) => {
+      const userId = e.target.dataset.userId;
+      await approveUser(userId, 'approve');
+    });
+    
+    userCard.querySelector('.reject-user-btn').addEventListener('click', async (e) => {
+      const userId = e.target.dataset.userId;
+      await approveUser(userId, 'reject');
+    });
+    
+    adminApprovals.appendChild(userCard);
+  });
+}
+
+async function approveUser(userId, action) {
+  try {
+    await api(`/api/admin/approve-user/${userId}`, {
+      method: 'POST',
+      body: JSON.stringify({ action })
+    });
+    
+    showToast(`User ${action}d successfully`);
+    loadPendingApprovals(); // Refresh the list
+    
+  } catch (error) {
+    console.error(`Error ${action}ing user:`, error);
+    showToast(`Error ${action}ing user`, 'error');
+  }
+}
+
+// Email verification page functions
+function showVerificationPage(email) {
+  $('#verification-email').textContent = email;
+  $('#verification-page').style.display = 'flex';
+}
+
+function hideVerificationPage() {
+  $('#verification-page').style.display = 'none';
+}
+
+// Check for email verification token in URL
+function checkEmailVerification() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const token = urlParams.get('token');
+  
+  if (token) {
+    verifyEmailToken(token);
+  }
+}
+
+async function verifyEmailToken(token) {
+  try {
+    const res = await api(`/api/verify-email/${token}`);
+    
+    if (res.verified) {
+      showToast(res.message, 'success');
+      
+      if (res.role === 'Customer') {
+        hideVerificationPage();
+        showAuth('login');
+      } else {
+        hideVerificationPage();
+        showToast('Your account is pending admin approval. You will receive an email when approved.', 'success');
+      }
+    } else {
+      showToast(res.error || 'Verification failed', 'error');
+    }
+  } catch (error) {
+    showToast('Verification failed. Please try again.', 'error');
+  }
 }
 
 bindGlobals();
@@ -1365,3 +1551,4 @@ bindForms();
 bindAddressModal();
 toggleRoleTabs();
 refreshAll();
+checkEmailVerification();

@@ -1,5 +1,7 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const { nanoid } = require('nanoid');
+const bcrypt = require('bcryptjs');
 
 const dbPath = path.join(__dirname, 'weave_platform.db');
 const db = new sqlite3.Database(dbPath);
@@ -15,6 +17,8 @@ function initDatabase() {
         name TEXT NOT NULL,
         email TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
+        email_verified BOOLEAN DEFAULT 0,
+        account_status TEXT DEFAULT 'pending_verification' CHECK(account_status IN ('pending_verification', 'pending_approval', 'active', 'suspended', 'rejected')),
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )`);
 
@@ -23,6 +27,29 @@ function initDatabase() {
         token TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )`);
+
+      // Email verification table
+      db.run(`CREATE TABLE IF NOT EXISTS email_verifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        token TEXT UNIQUE NOT NULL,
+        expires_at DATETIME NOT NULL,
+        verified_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      )`);
+
+      // Terms and conditions acceptance table
+      db.run(`CREATE TABLE IF NOT EXISTS terms_acceptances (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        terms_version TEXT NOT NULL,
+        ip_address TEXT,
+        user_agent TEXT,
+        accepted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
       )`);
 
@@ -149,6 +176,13 @@ function initDatabase() {
         FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
       )`);
 
+      // Migrate existing users to have proper account status
+      db.run("UPDATE users SET email_verified = 1, account_status = 'active' WHERE email_verified IS NULL OR account_status IS NULL", (err) => {
+        if (err) {
+          console.error('Error migrating users:', err);
+        }
+      });
+
       // Seed initial data
       seedInitialData(() => {
         console.log('Database initialized successfully');
@@ -179,6 +213,27 @@ function seedInitialData(callback) {
       });
       return;
     }
+
+    // Create a default admin user for testing
+    const adminUser = {
+      id: 'admin-1',
+      role: 'Admin',
+      name: 'Admin User',
+      email: 'admin@weaver2.com',
+      password_hash: bcrypt.hashSync('admin123', 8),
+      email_verified: 1,
+      account_status: 'active'
+    };
+
+    // Insert admin user
+    db.run("INSERT OR IGNORE INTO users (id, role, name, email, password_hash, email_verified, account_status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [adminUser.id, adminUser.role, adminUser.name, adminUser.email, adminUser.password_hash, adminUser.email_verified, adminUser.account_status], (err) => {
+        if (err) {
+          console.error('Error creating admin user:', err);
+        } else {
+          console.log('Admin user created: admin@weaver2.com / admin123');
+        }
+      });
 
     // Seed products - CORDILLERA WEAVING CULTURE (10 products)
     const products = [
@@ -713,6 +768,76 @@ const dbHelpers = {
     const timestamp = Date.now().toString();
     const random = Math.random().toString(36).substring(2, 8).toUpperCase();
     return `WEAVE-${timestamp.slice(-6)}-${random}`;
+  },
+
+  // Email verification operations
+  createEmailVerification: (verification) => {
+    return new Promise((resolve, reject) => {
+      db.run("INSERT INTO email_verifications (id, user_id, email, token, expires_at) VALUES (?, ?, ?, ?, ?)",
+        [verification.id, verification.user_id, verification.email, verification.token, verification.expires_at], function(err) {
+          if (err) reject(err);
+          else resolve({ id: verification.id, ...verification });
+        });
+    });
+  },
+
+  findEmailVerification: (token) => {
+    return new Promise((resolve, reject) => {
+      db.get(`SELECT ev.*, u.* FROM email_verifications ev 
+               JOIN users u ON ev.user_id = u.id 
+               WHERE ev.token = ?`, [token], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+  },
+
+  markEmailVerified: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.run("UPDATE users SET email_verified = 1 WHERE id = ?", [userId], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  updateUserStatus: (userId, status) => {
+    return new Promise((resolve, reject) => {
+      db.run("UPDATE users SET account_status = ? WHERE id = ?", [status, userId], function(err) {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  },
+
+  getPendingApprovals: () => {
+    return new Promise((resolve, reject) => {
+      db.all("SELECT * FROM users WHERE account_status = 'pending_approval' ORDER BY created_at DESC", (err, rows) => {
+        if (err) reject(err);
+        else resolve(rows);
+      });
+    });
+  },
+
+  // Terms and conditions operations
+  recordTermsAcceptance: (userId, version, ipAddress, userAgent) => {
+    return new Promise((resolve, reject) => {
+      const id = nanoid();
+      db.run("INSERT INTO terms_acceptances (id, user_id, terms_version, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)",
+        [id, userId, version, ipAddress, userAgent], function(err) {
+          if (err) reject(err);
+          else resolve({ id, userId, version, ipAddress, userAgent });
+        });
+    });
+  },
+
+  getTermsAcceptance: (userId) => {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT * FROM terms_acceptances WHERE user_id = ? ORDER BY accepted_at DESC LIMIT 1", [userId], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
   }
 };
 

@@ -3,6 +3,7 @@ const cors = require('cors');
 const { nanoid } = require('nanoid');
 const bcrypt = require('bcryptjs');
 const { initDatabase, dbHelpers } = require('./database');
+const emailService = require('./emailService');
 
 const app = express();
 app.use(cors());
@@ -12,29 +13,52 @@ app.use(express.static('public'));
 // Auth
 app.post('/api/register', async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
-    if (!name || !email || !password || !role) return res.status(400).json({ error: 'Missing fields' });
-    if (!['Customer', 'Weaver', 'NGO', 'Admin'].includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    const { name, email, password, role, acceptTerms } = req.body;
     
+    // Validation
+    if (!name || !email || !password || !role) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+    
+    if (!acceptTerms) {
+      return res.status(400).json({ error: 'You must accept the terms and conditions' });
+    }
+    
+    if (!['Customer', 'Weaver', 'NGO', 'Admin'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid role' });
+    }
+    
+    // Check existing user
     const existingUser = await dbHelpers.findUserByEmail(email);
-    if (existingUser) return res.status(409).json({ error: 'Email already registered' });
+    if (existingUser) {
+      return res.status(409).json({ error: 'Email already registered' });
+    }
     
-    const user = { 
-      id: nanoid(), 
-      role, 
-      name, 
-      email, 
-      password_hash: bcrypt.hashSync(password, 8) 
+    // Create user with pending status
+    const user = {
+      id: nanoid(),
+      role,
+      name,
+      email,
+      password_hash: bcrypt.hashSync(password, 8),
+      email_verified: false,
+      account_status: 'pending_verification'
     };
     
     await dbHelpers.createUser(user);
-    const token = nanoid();
-    await dbHelpers.createSession(token, user.id);
     
-    res.status(201).json({ 
-      token, 
-      user: { id: user.id, name: user.name, email: user.email, role: user.role } 
+    // Record terms acceptance
+    await dbHelpers.recordTermsAcceptance(user.id, '1.0', req.ip, req.headers['user-agent']);
+    
+    // Send verification email
+    await emailService.sendVerificationEmail(user);
+    
+    res.status(201).json({
+      message: 'Registration successful! Please check your email to verify your account.',
+      requiresVerification: true,
+      email: user.email
     });
+    
   } catch (error) {
     console.error('Registration error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -45,8 +69,32 @@ app.post('/api/login', async (req, res) => {
   try {
     const { email, password } = req.body;
     const user = await dbHelpers.findUserByEmail(email);
+    
     if (!user || !bcrypt.compareSync(password || '', user.password_hash)) {
       return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    
+    // Check account status
+    if (user.account_status === 'pending_verification') {
+      return res.status(403).json({ 
+        error: 'Please verify your email address before logging in.',
+        requiresVerification: true,
+        email: user.email
+      });
+    }
+    
+    if (user.account_status === 'pending_approval') {
+      return res.status(403).json({ 
+        error: 'Your account is pending admin approval. You will receive an email when approved.',
+        pendingApproval: true
+      });
+    }
+    
+    if (user.account_status === 'suspended' || user.account_status === 'rejected') {
+      return res.status(403).json({ 
+        error: 'Your account has been suspended or rejected. Please contact support.',
+        accountSuspended: true
+      });
     }
     
     const token = nanoid();
@@ -68,6 +116,62 @@ app.post('/api/logout', async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     console.error('Logout error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Email verification endpoints
+app.get('/api/verify-email/:token', async (req, res) => {
+  try {
+    const { token } = req.params;
+    const verification = await dbHelpers.findEmailVerification(token);
+    
+    if (!verification) {
+      return res.status(404).json({ error: 'Invalid verification token' });
+    }
+    
+    if (new Date(verification.expires_at) < new Date()) {
+      return res.status(400).json({ error: 'Verification token expired' });
+    }
+    
+    // Update user status
+    const newStatus = verification.role === 'Customer' ? 'active' : 'pending_approval';
+    await dbHelpers.updateUserStatus(verification.user_id, newStatus);
+    await dbHelpers.markEmailVerified(verification.user_id);
+    
+    res.json({
+      message: verification.role === 'Customer' 
+        ? 'Email verified! You can now login.'
+        : 'Email verified! Your account is pending admin approval.',
+      verified: true,
+      role: verification.role
+    });
+    
+  } catch (error) {
+    console.error('Email verification error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Resend verification email
+app.post('/api/resend-verification', async (req, res) => {
+  try {
+    const { email } = req.body;
+    const user = await dbHelpers.findUserByEmail(email);
+    
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    if (user.email_verified) {
+      return res.status(400).json({ error: 'Email already verified' });
+    }
+    
+    await emailService.sendVerificationEmail(user);
+    res.json({ message: 'Verification email sent' });
+    
+  } catch (error) {
+    console.error('Resend verification error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -448,6 +552,51 @@ app.get('/api/admin/campaigns', requireAuth, async (req, res) => {
     res.json(campaigns);
   } catch (error) {
     console.error('Get admin campaigns error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Admin user approval endpoints
+app.get('/api/admin/pending-approvals', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    
+    const pendingUsers = await dbHelpers.getPendingApprovals();
+    res.json(pendingUsers);
+    
+  } catch (error) {
+    console.error('Get pending approvals error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/admin/approve-user/:userId', requireAuth, async (req, res) => {
+  try {
+    if (req.user.role !== 'Admin') {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    
+    const { userId } = req.params;
+    const { action } = req.body; // 'approve' or 'reject'
+    
+    if (!['approve', 'reject'].includes(action)) {
+      return res.status(400).json({ error: 'Invalid action. Must be approve or reject' });
+    }
+    
+    if (action === 'approve') {
+      await dbHelpers.updateUserStatus(userId, 'active');
+      await emailService.sendApprovalEmail(userId);
+    } else {
+      await dbHelpers.updateUserStatus(userId, 'rejected');
+      await emailService.sendRejectionEmail(userId);
+    }
+    
+    res.json({ message: `User ${action}d successfully` });
+    
+  } catch (error) {
+    console.error('User approval error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
